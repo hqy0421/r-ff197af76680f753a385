@@ -13,6 +13,8 @@ from ..release.package import publish
 from ..quality.checks import inspect
 from ..timing.timeline import milliseconds, timecode
 
+from .conform_window import ConformPreview
+
 from .timeline_reports import CaptionSearch, TimelineRegister
 from .quality_reports import CheckRegister, DialogueRegister, LanguageAlignment
 from .catalog_window import ProjectCatalog
@@ -380,40 +382,11 @@ class Workbench:
                                                filetypes=[("Cut decision", "*.json")])
         if filename:
             try:
-                self.show_proposal(preview(self.project, read_json(filename)))
+                proposal = preview(self.project, read_json(filename),
+                                   prior_links=self.project.conform_links)
+                self.conform_preview = ConformPreview(self, proposal)
             except INPUT_ERRORS as error:
                 self.show_error(error)
-
-    def show_proposal(self, proposal):
-        window = tk.Toplevel(self.root)
-        window.title(f"Conform preview | {proposal.project.version}")
-        window.geometry("800x450")
-        rows = self.make_table(window, (("kind", "Kind", 100), ("id", "ID", 190),
-                                        ("frames", "Candidate frames or lost old frames", 350)), 12)
-        output = proposal.project
-        for shot in output.timeline.shots:
-            start = output.timeline.shot_start(shot.id)
-            rows.insert("", "end", values=("Shot", shot.id, f"[{start}, {start + len(shot.durations)})"))
-        for cue in sorted(output.cues, key=lambda cue: (cue.start, cue.language, cue.id)):
-            rows.insert("", "end", values=(cue.language, cue.id, f"[{cue.start}, {cue.end})"))
-        for marker in output.markers:
-            rows.insert("", "end", values=("Marker", marker.id, marker.frame))
-        for loss in output.losses[len(proposal.base.losses):]:
-            rows.insert("", "end", values=(f"Lost {loss.kind}", loss.id, ", ".join(map(str, loss.missing))))
-
-        def accept():
-            try:
-                self.refresh(proposal.accept(self.project))
-            except ValueError as error:
-                self.show_error(error)
-                return
-            self.status.set(f"Accepted {output.version}, retaining {proposal.inherited_frames} old frames")
-            window.destroy()
-
-        buttons = ttk.Frame(window, padding=8)
-        buttons.pack(fill="x")
-        ttk.Button(buttons, text="Accept conform", command=accept).pack(side="left")
-        ttk.Button(buttons, text="Discard preview", command=window.destroy).pack(side="left", padx=6)
 
     def export(self, all_tracks):
         directory = filedialog.askdirectory(title="Choose parent for delivery package")

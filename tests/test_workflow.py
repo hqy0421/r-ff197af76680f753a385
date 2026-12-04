@@ -34,7 +34,9 @@ class WorkflowTests(unittest.TestCase):
     def test_retime_reorders_stretches_and_drops_by_shot_use(self):
         proposal = preview(self.project, self.decision)
         result = proposal.accept(self.project)
-        self.assertEqual(proposal.inherited_frames, 11)
+        # The fresh ticket insert now matches the old ticket booth material and
+        # inherits its dialogue, so all 14 new frames trace back to old frames.
+        self.assertEqual(proposal.inherited_frames, 14)
         self.assertEqual(result.timeline.cuts, (6, 9))
         cues = {cue.id: cue for cue in result.cues}
         self.assertEqual((cues["en-street"].start, cues["en-street"].end), (1, 4))
@@ -42,12 +44,17 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual((result.timeline.tick(1), result.timeline.tick(4)), (70000, 270000))
         self.assertEqual(result.timeline.frames[2].source_pts, 100000)
         self.assertEqual({m.id: (m.frame, result.timeline.tick(m.frame)) for m in result.markers},
-                         {"lamp": (10, 540000), "turn": (2, 130000)})
-        self.assertEqual((cues["en-bridge"].start, cues["en-bridge"].end), (12, 14))
-        self.assertEqual([cue for cue in result.cues if cue.start < 9 and cue.end > 6], [])
+                         {"lamp": (10, 540000), "turn": (2, 130000),
+                          "booth": (8, result.timeline.tick(8))})
+        self.assertEqual((cues["en-bridge~1"].start, cues["en-bridge~1"].end), (12, 14))
+        self.assertEqual((cues["en-bridge~2"].start, cues["en-bridge~2"].end), (6, 7))
+        # The ticket booth captions ride onto the matching insert instead of being lost.
+        self.assertEqual((cues["en-booth"].start, cues["en-booth"].end), (7, 9))
+        self.assertEqual((cues["zh-booth"].start, cues["zh-booth"].end), (7, 9))
         self.assertEqual({loss.id: loss.missing for loss in result.losses},
-                         {"en-welcome": (0,), "zh-welcome": (0,), "en-bridge": (6,),
-                          "en-booth": (7, 8), "zh-booth": (7, 8), "booth": (8,)})
+                         {"en-welcome": (0,), "zh-welcome": (0,)})
+        self.assertEqual(len(result.conform_links), 3)
+        self.assertTrue(all(link.confirmed for link in result.conform_links))
         changed = self.project.edit_cue("en-welcome", replace(self.project.cues[0], text="Edit after preview"))
         with self.assertRaisesRegex(ValueError, "changed"):
             proposal.accept(changed)
@@ -67,9 +74,31 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual([(c.start, c.end, c.parent) for c in revised.cues if c.parent == "span"],
                          [(0, 2, "span"), (2, 4, "span")])
         self.assertIn(("span", (2,)), [(loss.id, loss.missing) for loss in revised.losses])
-        decision["shots"][1] = {**decision["shots"][0], "id": "duplicate"}
+        # The single-use guard still applies to explicit retain declarations…
+        decision["shots"][1] = {**decision["shots"][0], "id": "duplicate",
+                                "retain": {"shot": "terrace-a", "offset": 0}}
         with self.assertRaisesRegex(ValueError, "used only once"):
             preview(project, decision)
+        # …but when two old uses expose the identical material range, a new use
+        # without retain is ambiguous and its link stays pending editorial review.
+        medium = self.project.timeline.media[0]
+        durations = [b - a for a, b in zip(medium.pts, medium.pts[1:])]
+        twin_timeline = Timeline(
+            self.project.timeline.clock, (medium,),
+            (Shot("terrace-a", "terrace", 0, tuple(durations)),
+             Shot("terrace-twin", "terrace", 0, tuple(durations))))
+        twin = replace(self.project, timeline=twin_timeline, cues=(), markers=())
+        ambiguous = {
+            "base_version": "cut-a", "version": "cut-twin", "shots": [
+                {"id": "first", "media": "terrace", "source_start": 0,
+                 "durations": list(durations)},
+            ],
+        }
+        pending = preview(twin, ambiguous)
+        self.assertEqual([link.new_shot for link in pending.pending_links], ["first"])
+        self.assertEqual({row.shot.id for row in pending.candidates["first"]},
+                         {"terrace-a", "terrace-twin"})
+        self.assertEqual(pending.project.cues, ())
 
     def test_language_checks_use_actual_ticks_cells_and_half_open_range(self):
         self.assertEqual(cell_width("灯e\u0301"), 3)
@@ -99,13 +128,20 @@ class WorkflowTests(unittest.TestCase):
             for language in ("en", "zh"):
                 data = (package / f"{language}.vtt").read_bytes()
                 self.assertEqual(audit["tracks"][language]["sha256"], hashlib.sha256(data).hexdigest())
-                self.assertNotIn(b"booth", data)
+                # The reused ticket insert inherits the booth dialogue into the delivery.
+                self.assertIn(b"Tickets" if language == "en" else "请出示门票".encode(), data)
                 self.assertIn(b"00:00:00.583 --> 00:00:02.250", data)
             self.assertIn(b"LEFT &amp; RIGHT", (package / "en.vtt").read_bytes())
             self.assertEqual(next(cue for cue in audit["tracks"]["en"]["cues"] if cue["id"] == "en-street")["ticks"],
                              [70000, 270000])
             self.assertEqual(next(m for m in audit["markers"] if m["id"] == "turn")["tick"], 130000)
-            self.assertTrue(any(loss["id"] == "en-booth" for loss in audit["losses"]))
+            self.assertTrue(any(loss["id"] == "en-welcome" for loss in audit["losses"]))
+            # Editorial occurrence links persist through save and reopen.
+            self.assertEqual({(link.new_shot, link.old_shot, link.state)
+                              for link in reopened.conform_links},
+                             {("street-b", "street-a", "auto"),
+                              ("ticket-insert", "ticket-a", "auto"),
+                              ("terrace-b", "terrace-a", "auto")})
             with self.assertRaises(FileExistsError):
                 publish(reopened, package)
             self.assertEqual(audit, json.loads((package / "review.json").read_text(encoding="utf-8")))
@@ -126,3 +162,99 @@ class WorkflowTests(unittest.TestCase):
                 publish(self.project, folder / "invalid-track", ("en", "fr"))
             self.assertEqual(list(folder.iterdir()), [])
         self.assertTrue(render_track(project, "en")[0].startswith(b"WEBVTT"))
+
+
+class RepeatedMaterialTests(unittest.TestCase):
+    """One source clip appears twice; each occurrence keeps its own dialogue."""
+
+    def setUp(self):
+        self.project = load_project(EXAMPLES / "pilot-repeat.json")
+        self.decision = read_json(EXAMPLES / "revision-repeat.json")
+
+    def test_ambiguous_occurrences_stay_pending_and_inherit_nothing(self):
+        proposal = preview(self.project, self.decision)
+        self.assertEqual(len(proposal.pending_links), 2)
+        self.assertTrue(all(link.old_shot is None for link in proposal.links))
+        # Pending links carry no captions, markers or inherited frame count.
+        self.assertEqual(proposal.inherited_frames, 0)
+        result = proposal.project
+        self.assertEqual(result.cues, ())
+        self.assertEqual(result.markers, ())
+        self.assertEqual({(loss.kind, loss.id) for loss in result.losses},
+                         {("cue", "en-first"), ("cue", "en-second"),
+                          ("marker", "mark-one"), ("marker", "mark-two")})
+
+    def test_each_new_occurrence_is_confirmed_against_its_own_old_occurrence(self):
+        proposal = preview(self.project, self.decision)
+        ids = {link.new_shot: link.id for link in proposal.links}
+        # The new cut swaps the order; map each new use to the matching old use crosswise.
+        decided = (proposal.confirm(ids["street-late"], "street-two")
+                           .confirm(ids["street-early"], "street-one"))
+        self.assertEqual({(l.new_shot, l.old_shot, l.state) for l in decided.links},
+                         {("street-late", "street-two", "manual"),
+                          ("street-early", "street-one", "manual")})
+        result = decided.accept(self.project)
+        by_text = {cue.text: (cue.start, cue.end) for cue in result.cues}
+        # street-late sits first in the new cut and carries the second occurrence's line.
+        self.assertEqual(by_text["Second appearance line."], (0, 3))
+        # street-early sits second and carries the first occurrence's line.
+        self.assertEqual(by_text["First appearance line."], (3, 6))
+        markers = {marker.id: marker.frame for marker in result.markers}
+        self.assertEqual(markers, {"mark-two": 1, "mark-one": 4})
+
+    def test_links_follow_occurrences_when_new_order_changes_again(self):
+        proposal = preview(self.project, self.decision)
+        ids = {link.new_shot: link.id for link in proposal.links}
+        decided = (proposal.confirm(ids["street-late"], "street-two")
+                           .confirm(ids["street-early"], "street-one"))
+        # The production team swaps the new shot order and the decision is reloaded.
+        self.decision["shots"].reverse()
+        reopened = preview(self.project, self.decision, prior_links=decided.links)
+        result = reopened.project
+        by_text = {cue.text: (cue.start, cue.end) for cue in result.cues}
+        # street-early is now first in program order but still speaks the first line.
+        self.assertEqual(by_text["First appearance line."], (0, 3))
+        self.assertEqual(by_text["Second appearance line."], (3, 6))
+        # Every chosen old occurrence is still attached to the same new shot id.
+        self.assertEqual({link.new_shot: link.old_shot for link in reopened.links},
+                         {"street-early": "street-one", "street-late": "street-two"})
+        self.assertTrue(all(link.state == "manual" for link in reopened.links))
+
+    def test_pending_link_can_be_reset_and_reconfirmed(self):
+        proposal = preview(self.project, self.decision)
+        link = proposal.links[0]
+        once = proposal.confirm(link.id, "street-one")
+        self.assertEqual(next(row for row in once.links if row.id == link.id).state, "manual")
+        reset = once.confirm(link.id, None)
+        self.assertEqual(next(row for row in reset.links if row.id == link.id).state, "pending")
+        again = reset.confirm(link.id, "street-two")
+        chosen = next(row for row in again.links if row.id == link.id)
+        self.assertEqual((chosen.old_shot, chosen.state), ("street-two", "manual"))
+        with self.assertRaisesRegex(ValueError, "old shot occurrence"):
+            proposal.confirm(link.id, "no-such-shot")
+
+    def test_confirmed_occurrence_links_round_trip_through_project_storage(self):
+        proposal = preview(self.project, self.decision)
+        ids = {link.new_shot: link.id for link in proposal.links}
+        decided = (proposal.confirm(ids["street-late"], "street-two")
+                           .confirm(ids["street-early"], "street-one"))
+        result = decided.accept(self.project)
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "repeat.json"
+            save_project(result, path)
+            reopened = load_project(path)
+        self.assertEqual(reopened.conform_links, result.conform_links)
+        self.assertEqual(reopened, result)
+        # Reopening shows which old shot every new occurrence was matched to.
+        self.assertEqual({link.new_shot: link.old_shot for link in reopened.conform_links},
+                         {"street-late": "street-two", "street-early": "street-one"})
+
+    def test_stored_pending_links_reopen_without_an_old_occurrence(self):
+        proposal = preview(self.project, self.decision)
+        result = proposal.accept(self.project)
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "pending.json"
+            save_project(result, path)
+            reopened = load_project(path)
+        self.assertEqual([link.state for link in reopened.conform_links], ["pending", "pending"])
+        self.assertTrue(all(link.old_shot is None for link in reopened.conform_links))

@@ -26,11 +26,35 @@ The test reports a skip when Tk or the display is unavailable. Headless business
 3. Use Run checks, then select the shot-crossing issue for the English bridge caption to seek to the cut point.
 4. Load cut decision and choose `examples/revision-b.json`. The preview shows target ranges and
    removed old frames. Accept it to move the street sequence forward and stretch two of its frames.
-   The street caption and turn marker shift with that use. No captions from the removed ticket
-   booth inherit into the new ticket insert, even though it shows the same source material.
+   The street caption and turn marker shift with that use. A reused clip without `retain` now
+   inherits by material: the ticket insert picks up the ticket booth captions because it shows the
+   same source frames.
 5. Choose Export all tracks, an existing parent and a new folder name. The result is `en.vtt`,
    `zh.vtt` and `review.json`. The single-track action uses the selected track. The review
    file lists exact timings, issues, missing frames and SHA-256 digests for caption files.
+
+### Repeated material and occurrence links
+
+The same source clip can appear more than once in a cut, and each appearance carries its own
+dialogue and markers. When a revised cut contains several uses of one clip, the conform preview
+lists every new shot use next to the old occurrence it inherits from.
+
+- If the footage matches exactly one old occurrence, the link is resolved automatically (`auto`).
+- If several old occurrences show the same media and source range, the match is ambiguous. The new
+  use stays **pending** and inherits no captions or markers. In the preview, select the new
+  occurrence and pick the old appearance it continues; use *Reset to pending* when the comparison
+  is not clear enough to decide.
+- Each new occurrence keeps its own link, so two appearances of one clip bring in two different
+  subtitles. The links are keyed by new shot id: when the production team swaps the order of the
+  repeated shots and the decision is reloaded, every confirmation stays attached to its own
+  appearance and the delivered dialogue moves with that appearance.
+- Confirmed and pending links are stored in the project's `conform_links`, so reopening a project
+  shows which old shot each new occurrence was matched to. Pending links reopen without an old
+  occurrence and can be confirmed in the next session.
+
+`examples/pilot-repeat.json` with `examples/revision-repeat.json` is a worked case: one street
+clip appears twice in each cut, the new cut swaps the two uses, and both start pending until each
+is confirmed against its own old occurrence.
 
 ## Time and interchange
 
@@ -40,11 +64,21 @@ media, nominal rate is informational. Timeline intervals use zero-based, half-op
 and the last boundary is valid as an end. Markers and cursor positions identify rendered frames.
 
 Project JSON schema 1 retains media durations, ordered shot uses, speaker names, language profiles,
-caption lanes and frame ranges, markers and conform loss records. A decision declares its base
-and destination version and a complete replacement shot list. A shot's optional `retain` references
-an old use ID and zero-based offset within it. The source media and starting frame must agree with
-that reference. Reusing material without `retain` inserts fresh material. A retained old frame
-may be mapped once. Consecutive inherited runs require adjacency in both versions.
+caption lanes and frame ranges, markers, conform loss records and occurrence links. A decision
+declares its base and destination version and a complete replacement shot list. A shot's optional
+`retain` references an old use ID and zero-based offset within it. The source media and starting
+frame must agree with that reference. Reusing material without `retain` is matched by media and
+source range: one matching old occurrence links automatically, several leave the new use pending,
+and no match inserts fresh material. A retained old frame may be mapped once through explicit
+`retain`; reused footage without `retain` may appear in more than one occurrence, each with its own
+link. Consecutive inherited runs require adjacency in both versions.
+
+Each entry of `conform_links` binds one new shot use (`new_shot`, `new_range`, `new_source`,
+`length`) to one old use (`old_shot`, `old_range`, `old_source`) under `state` `auto`, `manual` or
+`pending`. A pending entry omits the old fields and relocates nothing until an editor confirms it.
+Links record the base cut in `from_version` and survive save/reopen; they are keyed by new shot id,
+so reordering the decision's shots keeps each manual choice on its own occurrence. Frame relocation
+aligns old and new program frames through their source frames.
 
 Review measures characters per actual rendered second and estimates single-line display cells.
 WebVTT uses nearest milliseconds with ties up, rejects a collapsed interval, and retains speaker
@@ -53,7 +87,9 @@ from the same in-memory snapshot. It publishes to a new directory.
 
 Worked example after cut B: **en-street** occupies frames [1, 4), ticks [70000, 270000) at a
 120000 ticks/s clock. The **turn** marker moves to frame 2, tick 130000. Frames [6, 9) are the new
-ticket insert and contain no inherited captions; `en-booth` remains in the loss evidence.
+ticket insert; because it reuses the ticket booth source range, its occurrence link inherits
+`en-booth` / `zh-booth` onto those frames and the **booth** marker travels with the footage. The
+terrace head trim still leaves `en-welcome` and `zh-welcome` in the loss evidence.
 
 ## Review tools
 

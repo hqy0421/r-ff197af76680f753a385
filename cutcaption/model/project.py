@@ -7,6 +7,7 @@ import re
 from tempfile import NamedTemporaryFile
 
 from ..timing.timeline import Media, Shot, Timeline, integer, label
+from .links import ConformLink
 
 
 @dataclass(frozen=True)
@@ -55,6 +56,7 @@ class Project:
     cues: tuple[Cue, ...]
     markers: tuple[Marker, ...]
     losses: tuple[Loss, ...] = ()
+    conform_links: tuple[ConformLink, ...] = ()
 
     def __post_init__(self):
         label(self.title, "title")
@@ -91,6 +93,19 @@ class Project:
             if self.timeline.tick(marker.frame) == self.timeline.boundaries[-1]:
                 raise ValueError(f"{marker.id}: marker must reference a render frame")
             label(marker.text, "marker text")
+        link_ids = set()
+        shot_ids = {shot.id for shot in self.timeline.shots}
+        frame_total = len(self.timeline.frames)
+        for link in self.conform_links:
+            if link.id in link_ids:
+                raise ValueError("duplicate conform link id")
+            link_ids.add(link.id)
+            if link.new_shot not in shot_ids:
+                raise ValueError(f"{link.id}: link references unknown new shot {link.new_shot}")
+            if not 0 <= link.new_start < link.new_end <= frame_total:
+                raise ValueError(f"{link.id}: new link range is outside the timeline")
+            if link.old_shot is not None and link.from_version == self.version:
+                raise ValueError(f"{link.id}: a link must point back at an earlier cut version")
 
     def track(self, language):
         for track in self.tracks:
@@ -138,6 +153,7 @@ def load_project(path):
         tuple(Marker(**row) for row in data["markers"]),
         tuple(Loss(row["kind"], row["id"], row["from_version"], tuple(row["missing"]))
               for row in data.get("losses", [])),
+        tuple(ConformLink.from_dict(row) for row in data.get("conform_links", [])),
     )
 
 
@@ -156,6 +172,7 @@ def project_data(project):
         "speakers": dict(project.speakers), "tracks": [asdict(track) for track in project.tracks],
         "cues": [asdict(cue) for cue in project.cues], "markers": [asdict(marker) for marker in project.markers],
         "losses": [asdict(loss) for loss in project.losses],
+        "conform_links": [link.to_dict() for link in project.conform_links],
     }
 
 

@@ -59,7 +59,8 @@ class DesktopTests(TestCase):
         self.root.update()
         self.assertEqual(workbench.project.version, "cut-b")
         self.assertEqual(workbench.project.visible("en", 1)[0].text, "Follow the amber lights.")
-        self.assertEqual(workbench.project.visible("en", 7), [])
+        # The reused ticket insert inherits the booth dialogue onto frames 7-9.
+        self.assertEqual(workbench.project.visible("en", 7)[0].text, "Tickets, please.")
 
         with TemporaryDirectory() as directory:
             with mock.patch("cutcaption.desktop.filedialog.askdirectory", return_value=directory), \
@@ -68,6 +69,74 @@ class DesktopTests(TestCase):
             self.assertEqual({path.name for path in (Path(directory) / "release").iterdir()},
                              {"en.vtt", "zh.vtt", "review.json"})
 
+
+    def test_repeated_material_preview_keeps_pending_until_each_use_is_confirmed(self):
+        import tkinter as tk
+        from tkinter import ttk
+
+        from cutcaption.desktop import EXAMPLES, Workbench
+        from cutcaption.model.project import load_project
+        from cutcaption.workspace.conform_window import ConformPreview
+
+        def button(container, name):
+            children = list(container.winfo_children())
+            while children:
+                child = children.pop()
+                if isinstance(child, ttk.Button) and child.cget("text") == name:
+                    return child
+                children.extend(child.winfo_children())
+            self.fail(f"no button {name}")
+
+        workbench = Workbench(self.root, load_project(EXAMPLES / "pilot-repeat.json"))
+        self.root.update()
+        with mock.patch("cutcaption.desktop.filedialog.askopenfilename",
+                        return_value=str(EXAMPLES / "revision-repeat.json")):
+            button(self.root, "Load cut decision").invoke()
+        popup = next(child for child in self.root.winfo_children() if isinstance(child, tk.Toplevel))
+        # The workbench holds the open preview; reach it through the live window.
+        preview = workbench.conform_preview
+        self.assertIsInstance(preview, ConformPreview)
+        self.assertEqual(len(preview.proposal.pending_links), 2)
+
+        def row_state(new_shot):
+            return preview.tree.item(new_shot, "values")[2]
+
+        self.assertEqual(row_state("street-late"), "pending")
+        self.assertEqual(row_state("street-early"), "pending")
+        # Before confirmation the result panel carries no inherited dialogue.
+        result_ids = {preview.result_tree.item(iid, "values")[1]
+                      for iid in preview.result_tree.get_children()}
+        self.assertFalse(any("appearance line" in row for row in result_ids))
+
+        # Confirm the first new occurrence against the second old appearance.
+        preview.tree.selection_set("street-late")
+        preview.choose_link()
+        names = list(preview.choice.configure("values")[-1])
+        two = next(name for name in names if name.startswith("street-two"))
+        preview.choice.set(two)
+        preview.apply_choice()
+        self.root.update()
+        self.assertEqual(row_state("street-late"), "manual")
+        # Still one pending occurrence; accepting now keeps it undecided.
+        preview.tree.selection_set("street-early")
+        preview.choose_link()
+        one = next(name for name in preview.choice.configure("values")[-1]
+                   if name.startswith("street-one"))
+        preview.choice.set(one)
+        preview.apply_choice()
+        self.root.update()
+        self.assertEqual(len(preview.proposal.pending_links), 0)
+
+        button(popup, "Accept conform").invoke()
+        self.root.update()
+        self.assertEqual(workbench.project.version, "cut-r2")
+        # Each new occurrence speaks the line of the old occurrence it was mapped to.
+        self.assertEqual(workbench.project.visible("en", 0)[0].text, "Second appearance line.")
+        self.assertEqual(workbench.project.visible("en", 3)[0].text, "First appearance line.")
+        # The chosen links persist on the project for the next session.
+        self.assertEqual({link.new_shot: link.old_shot
+                          for link in workbench.project.conform_links},
+                         {"street-late": "street-two", "street-early": "street-one"})
 
     def test_review_menu_catalog_markers_notes_import_and_snapshot_comparison(self):
         import tkinter as tk

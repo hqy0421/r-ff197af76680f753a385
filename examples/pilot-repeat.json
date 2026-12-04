@@ -1,0 +1,93 @@
+{
+  "schema": 1,
+  "title": "The Lantern Rehearsal — Repeat Cut",
+  "version": "cut-r",
+  "clock": 120000,
+  "media": [
+    {
+      "id": "street",
+      "title": "Blue street",
+      "color": "#354262",
+      "rate": [
+        3,
+        1
+      ],
+      "mode": "VFR",
+      "durations": [
+        70000,
+        30000,
+        50000,
+        40000,
+        60000,
+        30000
+      ]
+    }
+  ],
+  "shots": [
+    {
+      "id": "street-one",
+      "media": "street",
+      "source_start": 0,
+      "durations": [
+        70000,
+        30000,
+        50000
+      ]
+    },
+    {
+      "id": "street-two",
+      "media": "street",
+      "source_start": 0,
+      "durations": [
+        70000,
+        30000,
+        50000
+      ]
+    }
+  ],
+  "speakers": {
+    "guide": "Guide",
+    "keeper": "Keeper"
+  },
+  "tracks": [
+    {
+      "language": "en",
+      "title": "English",
+      "max_cps": 17,
+      "max_cells": 34,
+      "max_lines": 2
+    }
+  ],
+  "cues": [
+    {
+      "id": "en-first",
+      "language": "en",
+      "speaker": "guide",
+      "start": 0,
+      "end": 3,
+      "text": "First appearance line.",
+      "lane": "bottom"
+    },
+    {
+      "id": "en-second",
+      "language": "en",
+      "speaker": "keeper",
+      "start": 3,
+      "end": 6,
+      "text": "Second appearance line.",
+      "lane": "bottom"
+    }
+  ],
+  "markers": [
+    {
+      "id": "mark-one",
+      "frame": 1,
+      "text": "First occurrence marker"
+    },
+    {
+      "id": "mark-two",
+      "frame": 4,
+      "text": "Second occurrence marker"
+    }
+  ]
+}

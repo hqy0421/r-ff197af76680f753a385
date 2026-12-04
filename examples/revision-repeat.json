@@ -1,0 +1,26 @@
+{
+  "base_version": "cut-r",
+  "version": "cut-r2",
+  "shots": [
+    {
+      "id": "street-late",
+      "media": "street",
+      "source_start": 0,
+      "durations": [
+        70000,
+        30000,
+        50000
+      ]
+    },
+    {
+      "id": "street-early",
+      "media": "street",
+      "source_start": 0,
+      "durations": [
+        70000,
+        30000,
+        50000
+      ]
+    }
+  ]
+}
